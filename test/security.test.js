@@ -130,3 +130,22 @@ test('server enforces grade range and attendance values',async()=>{
   await call('post','/api/database').send({path:'faltas/a1/sesiones/2026-10-08_A_Math',op:'set',value:'invalid'}).expect(400);
   await call('post','/api/database').send({path:'faltas/a1/sesiones/2026-10-08_A_Math',op:'set',value:'A'}).expect(200);
 });
+test('authenticated accounts sharing an IP have independent quotas; headers and IP changes cannot reset a user quota',async()=>{
+  const {call}=fixture();
+  for(let i=0;i<150;i++)await call('get','/api/database','admin').expect(200);
+  const blocked=await call('get','/api/database','admin').expect(429);
+  assert.match(blocked.headers['content-type'],/application\/json/);
+  assert.ok(Number(blocked.headers['retry-after'])>0);
+  assert.match(blocked.body.error,/Demasiadas peticiones/);
+  await call('get','/api/database','tutor').expect(200);
+  await call('get','/api/database','admin').set('X-Forwarded-For','192.0.2.2').set('x-goog-authenticated-user-email',tutor.email).expect(429);
+  // Repeated user throttles do not consume the shared pre-authentication budget.
+  for(let i=0;i<150;i++)await call('get','/api/database','admin').expect(429);
+  await call('get','/api/database','tutor').expect(200);
+});
+test('failed authentication still has a separate IP quota and forged email headers do not bypass it',async()=>{
+  const {app}=fixture();
+  for(let i=0;i<150;i++)await request(app).get('/api/database').set('x-goog-authenticated-user-email',admin.email).expect(401);
+  await request(app).get('/api/database').set('x-goog-authenticated-user-email',tutor.email).expect(429);
+  await request(app).get('/api/database').set('X-Forwarded-For','192.0.2.2').expect(401);
+});
