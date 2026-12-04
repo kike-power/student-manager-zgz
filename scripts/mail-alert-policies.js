@@ -4,8 +4,8 @@ const scope='resource.labels.project_id="gestion-alumnos-fp-zgz" AND ((resource.
 export function mailAlertPolicies(channel,{enabled=false}={}) {
   if(!/^projects\/gestion-alumnos-fp-zgz\/notificationChannels\/[a-zA-Z0-9_-]+$/.test(channel||''))throw new Error('Provide the existing, verified Cloud Monitoring email channel resource name.');
   const policy=(name,filter,content)=>({displayName:name,enabled,combiner:'OR',notificationChannels:[channel],documentation:{mimeType:'text/markdown',content},conditions:[{displayName:name,conditionMatchedLog:{filter:`${scope} AND (${filter})`}}],alertStrategy:{notificationRateLimit:{period:'3600s'},autoClose:'604800s'}});
-  // First verified execution: 2026-12-04T11:00:37Z. Hourly evaluation can look
-  // back to a boundary before bootstrap; never alert for that pre-monitor period.
+  // First verified execution: 2026-12-04T11:00:37Z. Allow a full hourly
+  // evaluation interval plus ingestion margin before enabling absence checks.
   const completed='{"run.googleapis.com/job/completed_execution_count",monitored_resource="cloud_run_job",project_id="gestion-alumnos-fp-zgz",location="europe-west1",job_name="student-manager-mail-health"}';
   const metricPolicy=(name,condition,content)=>({displayName:name,enabled,combiner:'OR',notificationChannels:[channel],documentation:{mimeType:'text/markdown',content},conditions:[{displayName:name,...condition}],alertStrategy:{autoClose:'604800s'}});
   return [
@@ -16,7 +16,7 @@ export function mailAlertPolicies(channel,{enabled=false}={}) {
     policy('CRM Zaragoza: fallo del monitor de correo','jsonPayload.event="mail_monitor_error"',
       'El monitor de correo no ha podido guardar el estado o ejecutar la comprobación. El administrador debe revisar permisos de Realtime Database/Secret Manager, ejecución de Cloud Run Job y logs. No hay que reconectar Google automáticamente. No se han registrado secretos en este evento.'),
     metricPolicy('CRM Zaragoza: comprobación semanal sin ejecución',{
-      conditionPrometheusQueryLanguage:{query:`((sum(sum_over_time(${completed}[8d])) < 1) or absent_over_time(${completed}[8d])) and on() (vector(time()) >= 1796382037)`,duration:'0s',evaluationInterval:'3600s'}
+      conditionPrometheusQueryLanguage:{query:`((sum(sum_over_time(${completed}[8d])) < 1) or absent_over_time(${completed}[8d])) and on() (vector(time()) >= 1796385660)`,duration:'0s',evaluationInterval:'3600s'}
     },'No consta ninguna ejecución completada del job student-manager-mail-health durante ocho días. Revisar si Scheduler está pausado, eliminado o falla su autenticación, y si el job existe y arranca. La ausencia no demuestra revocación del token. Activar esta política después de la primera ejecución del monitor, nunca mientras la instalación está preparada pero inactiva.'),
     metricPolicy('CRM Zaragoza: ejecución del monitor fallida',{
       conditionThreshold:{filter:'resource.type="cloud_run_job" AND resource.labels.project_id="gestion-alumnos-fp-zgz" AND resource.labels.location="europe-west1" AND resource.labels.job_name="student-manager-mail-health" AND metric.type="run.googleapis.com/job/completed_execution_count" AND metric.labels.result="failed"',comparison:'COMPARISON_GT',thresholdValue:0,duration:'0s',aggregations:[{alignmentPeriod:'300s',perSeriesAligner:'ALIGN_SUM',crossSeriesReducer:'REDUCE_SUM'}],trigger:{count:1}}

@@ -259,14 +259,15 @@ durante esta prueba. La confirmación de Mar sigue pendiente y no se debe repeti
 
 Al revisar el historial se detectó un incidente ajeno a la prueba:
 `0.oftaryvidyz4`, abierto a las 11:05:31 UTC por la política de ausencia. No era revocación.
-La evaluación horaria de las 11:00 UTC precedía a la primera ejecución válida de las
-11:00:37 UTC: la consulta histórica devolvía ausencia aunque la consulta actual no.
-Por ello la validación en tiempo real antes de activar no evitó esa falsa alarma inicial.
+La consulta de las 11:00 UTC precedía a la primera ejecución válida de las
+11:00:37 UTC y devolvía ausencia aunque la consulta actual no. Esto es compatible
+con un desfase de la evaluación horaria inicial; la validación en tiempo real antes
+de activar no bastó para evitar esa falsa alarma.
 No se dispone de confirmación de recepción de ese posible aviso adicional a Mar.
 
 Se corrigió la política desplegada y su generador con una condición de arranque
-`and on() (vector(time()) >= 1796382037)`, excluyendo evaluaciones anteriores a la primera
-comprobación válida. La regla sigue habilitada; se añadió una pausa temporal exclusiva
+`and on() (vector(time()) >= 1796385660)`, dejando un intervalo horario completo
+y margen de ingestión desde la primera comprobación válida, hasta las 12:01 UTC. La regla sigue habilitada; se añadió una pausa temporal exclusiva
 para ella hasta el **4 de diciembre a las 12:01 UTC (13:01 Madrid)**, que termina sola
 cuando la siguiente evaluación horaria ya contiene la ejecución. ID de pausa:
 `107340885507406902418623468487851196610`. Las otras cinco políticas, el canal y Scheduler
