@@ -149,3 +149,23 @@ test('failed authentication still has a separate IP quota and forged email heade
   await request(app).get('/api/database').set('x-goog-authenticated-user-email',tutor.email).expect(429);
   await request(app).get('/api/database').set('X-Forwarded-For','192.0.2.2').expect(401);
 });
+
+test('shared-IP in-flight authentication can return 429 but completed requests release capacity',async()=>{
+ let release, entered=0, signal;
+ const gate=new Promise(resolve=>{release=resolve;});
+ const full=new Promise(resolve=>{signal=resolve;});
+ const user={...admin};
+ const root={access:{[emailKey(user.email)]:user.id},app:{usuarios:{[user.id]:user}}};
+ const app=createApp({origin,store:{read:async()=>structuredClone(root)},verifyIdentity:async()=>{
+   if(++entered===150)signal();await gate;return {email:user.email,sub:user.googleSub};
+ }});
+ const pending=Array.from({length:150},()=>request(app).get('/api/database').then(r=>r.status));
+ try {
+   await full;
+   await request(app).get('/api/database').expect(429);
+ } finally {release();}
+ assert.deepEqual(await Promise.all(pending),Array(150).fill(200));
+ // The IP budget was released; this 429 now comes from the user's own quota.
+ await request(app).get('/api/database').expect(429);
+ assert.equal(entered,151);
+});
