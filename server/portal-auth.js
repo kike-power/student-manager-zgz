@@ -1,6 +1,7 @@
 import {createHash,createHmac,randomBytes,randomInt,timingSafeEqual} from 'node:crypto';
 import rateLimit from 'express-rate-limit';
 import express from 'express';
+import {reservePortalMail} from './portal-mail-quota.js';
 import {setTimeout as delay} from 'node:timers/promises';
 import {emailKey,normalizeEmail,isSelfService,fail} from './policy.js';
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -14,8 +15,8 @@ export function createPortalAuth({secret,mail,now=Date.now}) {
     async request(store,email) {
       email=normalizeEmail(email);const code=String(randomInt(100000000)).padStart(8,'0'),nonce=randomBytes(16).toString('hex');let claimed=false;
       await store.transaction(root=>{claimed=false;const user=registered(root,email);if(!user)return root;root.portalChallenges||={};const old=root.portalChallenges[emailKey(email)];if(old&&now()-old.createdAt<60000)return root;
-        root.portalMailBudget||={start:now(),count:0};if(now()-root.portalMailBudget.start>3600000)root.portalMailBudget={start:now(),count:0};if(root.portalMailBudget.count>=100)return root;
-        root.portalMailBudget.count++;for(const [key,value]of Object.entries(root.portalChallenges))if(value.expiresAt<now())delete root.portalChallenges[key];
+        if(!reservePortalMail(root,emailKey(email),now()))return root;
+        for(const [key,value]of Object.entries(root.portalChallenges))if(value.expiresAt<now())delete root.portalChallenges[key];
         root.portalChallenges[emailKey(email)]={userId:user.id,nonce,codeHash:codeHash(email,nonce,code),createdAt:now(),expiresAt:now()+600000,attempts:0};claimed=true;return root;});
       if(claimed)try {await mail.send({to:email,subject:'Tu código de acceso · The Power FP Zaragoza',text:`Tu código para acceder al portal de alumnos y familias es:\n\n${code}\n\nCaduca en diez minutos y solo puede utilizarse una vez. Si no has solicitado este acceso, puedes ignorar este mensaje.\n\nThe Power FP Zaragoza`});}
       catch {await store.transaction(root=>{if(root.portalChallenges?.[emailKey(email)]?.nonce===nonce)delete root.portalChallenges[emailKey(email)];return root;});console.error('Portal access code delivery failed.');}
