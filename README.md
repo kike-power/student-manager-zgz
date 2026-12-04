@@ -281,3 +281,15 @@ bucket y de los índices/perfiles privados gestionados por el servidor.
 - [Firebase Admin SDK](https://firebase.google.com/docs/admin/setup)
 - [Localización de Realtime Database](https://firebase.google.com/docs/database/locations)
 - [SheetJS: aviso de seguridad y corrección](https://cdn.sheetjs.com/advisories/CVE-2024-22363)
+
+## Vigilancia de la autorización Gmail
+
+La implementación incluye detección de fallos de autorización en CRM y portal, estado
+privado persistente, eventos saneados para avisos independientes de Gmail mediante
+Cloud Monitoring y una comprobación de renovación sin enviar mensajes. La configuración
+de alertas y el job semanal están **activos**: el canal confirmado de Mar Esteban y las
+seis políticas están habilitados, con comprobación los lunes a las 09:00 Europe/Madrid.
+Se verificó una renovación real sin enviar mensajes, iniciada mediante Scheduler.
+Ver [operación del monitor](docs/mail-monitoring.md) para evidencia, deduplicación,
+recuperación y reversión. Se generó después una única prueba autorizada por el canal de Mar; su recepción
+sigue sin confirmar. La PR permanece abierta y sin fusionar.
