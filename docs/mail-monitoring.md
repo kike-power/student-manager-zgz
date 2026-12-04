@@ -1,0 +1,182 @@
+# Monitor de autorización del correo
+
+## Estado de esta entrega (4 de diciembre de 2026)
+
+Código preparado para PR, sin despliegue ni correos de prueba. El usuario ha confirmado
+**mar.esteban@thepower.education**. Se creó el canal email nativo de Monitoring y seis
+políticas desactivadas, se habilitó Scheduler y se preparó la programación semanal
+pausada. **La vigilancia todavía no está activa**: falta publicar la imagen validada,
+crear el job y activar los recursos en el orden indicado abajo.
+
+Recursos creados en `gestion-alumnos-fp-zgz` (región `europe-west1`):
+
+| Recurso | Identificador / estado |
+| --- | --- |
+| Canal email Mar | `12835623088466978231`, desactivado |
+| Fallo de correo | política `14895246214089865893`, desactivada |
+| Recuperación | política `3577249395468614738`, desactivada |
+| Fallo interno del monitor | política `12584359088925215959`, desactivada |
+| Ocho días sin ejecuciones | política `12584359088925213891`, desactivada |
+| Ejecución fallida | política `14895246214089864550`, desactivada |
+| Error de Scheduler | política `515443343941511236`, desactivada |
+| Programación | `student-manager-mail-health-weekly`, pausada, lunes 09:00 Europe/Madrid |
+| Cuenta del job | `student-manager-mail-check@gestion-alumnos-fp-zgz.iam.gserviceaccount.com` |
+| Cuenta invocadora | `student-manager-mail-scheduler@gestion-alumnos-fp-zgz.iam.gserviceaccount.com` |
+
+La cuenta del job tiene `roles/firebasedatabase.admin` en este proyecto dedicado y
+`roles/secretmanager.secretAccessor` solo en `student-manager-mail-oauth` y
+`student-manager-mail-token`. No tiene claves JSON, escritura de secretos ni permisos
+de adjuntos. La cuenta invocadora no recibe permisos sobre el proyecto; falta asignar
+`roles/run.invoker` al job concreto cuando exista. No se ha creado un job con una imagen
+antigua que carecería de su punto de entrada.
+
+La API aceptó las seis políticas; para una ventana PromQL de ocho días exigió evaluación
+cada hora (se corrigió desde cinco minutos). La lectura posterior verificó los filtros, textos, canal y estado de las seis políticas
+contra las definiciones locales (normalizando el umbral cero omitido por protobuf).
+El canal no devuelve `verificationStatus`: no se interpreta como entrega verificada.
+No se llamó a `sendVerificationCode`, a pruebas de canal ni a Gmail messages/send;
+no se leyeron valores de secretos ni se renovó el token real.
+
+## Diseño
+
+El adaptador se instala tanto en el CRM como en el portal: un fallo real de Gmail registra
+un evento JSON saneado y el último estado en `/mailHealth`, privado y compartido en RTDB.
+`invalid_grant` (también HTTP 400) y `admin_policy_enforced` piden reconexión;
+`invalid_client`, `unauthorized_client` y `deleted_client` requieren administración.
+401 pide reconexión; 403 genérico se clasifica como permiso, **no como revocación probada**;
+429, red y 5xx son fallos transitorios. No se registran errores crudos, tokens ni destinatarios.
+
+Cloud Monitoring convierte los eventos en correos mediante su **canal email nativo**:
+no usa Gmail API, el refresh token, el remitente ni los permisos del buzón averiado.
+No hace falta introducir una clave de SendGrid/Resend/SMTP ni otra autorización Gmail.
+La entrega al buzón receptor sigue dependiendo de su disponibilidad; valorar un segundo
+canal operativo si se necesita cubrir una caída global del correo corporativo.
+
+Los logs repetidos se conservan para no perder la señal si falla RTDB. Una sola política
+abarca ambos servicios y el job, sin etiquetas extraídas por instancia; Monitoring limita
+los avisos de cada política a uno por hora. Este es el punto de deduplicación, también
+tras reinicios y escalado. No se promete entrega exactamente una vez ni recordatorios si
+no hay nuevos eventos. Una recaída dentro de esa hora puede quedar limitada; el log y
+el estado siguen disponibles. Revisar la frecuencia con el equipo si genera demasiado ruido.
+
+La recuperación genera `mail_recovered` al pasar de fallo a éxito por reconexión, envío
+aceptado o renovación. Una política separada la notifica; el autocierre a siete días de
+una alerta de logs **no significa recuperación**. El estado persiste y las observaciones
+más antiguas que otra operación ya registrada no la sobrescriben. El monitor no reintenta
+mensajes académicos ni cambia su resultado: un fallo de persistencia del monitor no
+convierte un envío aceptado en un error susceptible de duplicación.
+
+`GET /api/mail/status`, solo dirección, añade el estado y fecha de la última observación.
+`connected` sigue indicando presencia/configuración del token, no una prueba en vivo;
+la interfaz muestra separadamente el resultado observado. Una conexión sin comprobar no
+se debe interpretar como saludable. No se añade un endpoint público de monitorización.
+
+## Comprobación semanal sin mensajes
+
+`node server/mail-health-job.js` carga los mismos secretos con ADC y utiliza un cliente
+OAuth nuevo sin access token en caché: `getAccessToken()` fuerza la renovación y no llama
+a Gmail messages/send ni solicita lectura del buzón. Funciona incluso con `MAIL_ENABLED=false`;
+suspender envíos no suspende la vigilancia de la autorización. Finaliza 0 si se renueva,
+1 si falla, y emite `mail_probe_completed` (o `mail_monitor_error` si no puede arrancar).
+Los permisos/API de envío no se verifican por completo con la renovación: también se
+vigilan los envíos reales. No ejecutar este comando localmente con credenciales reales
+como parte de las pruebas de esta entrega.
+
+Para activar, en un cambio de infraestructura autorizado posterior:
+
+1. Revisar el canal ya creado y comprobar `labels.email_address`, `type=email` y
+   `enabled=false`. No duplicarlo. La API puede omitir el estado de verificación para
+   tipos que no lo requieren; no confundirlo con una confirmación de recepción.
+   Si exige verificación, coordinarla con Mar. La prueba de entrega necesita autorización
+   explícita y sigue pendiente: no usar incidentes sintéticos en producción para forzarla.
+2. Generar los documentos de las seis políticas localmente:
+   `node scripts/mail-alert-policies.js projects/gestion-alumnos-fp-zgz/notificationChannels/ID`
+   El resultado es un array de políticas listo para revisar; las seis políticas ya existen,
+   por lo que las siguientes actualizaciones deben usar sus IDs y no duplicarlas. El script no accede a la red.
+   Las políticas salen desactivadas; generar JSON no las instala ni envía correos.
+3. Desplegar la imagen revisada en ambos servicios, con su configuración y cuentas
+   existentes. No cambiar el canal de correo académico ni los controles IAP.
+4. Crear un Cloud Run Job `student-manager-mail-health` con la misma imagen revisada,
+   comando `node`, argumento `server/mail-health-job.js`, región `europe-west1`,
+   una tarea, paralelismo 1, timeout 60 s y máximo 2 reintentos (solo renueva, no envía).
+   Usar la cuenta dedicada ya creada: lectura exclusivamente de los dos secretos de correo y
+   acceso a RTDB de este proyecto dedicado; no necesita escribir Secret Manager,
+   leer adjuntos ni acceder al secreto del portal. Firebase Admin necesita los permisos
+   de base documentados en el README; validar IAM en la prueba de integración.
+   Variables: `GOOGLE_CLOUD_PROJECT`, `FIREBASE_DATABASE_URL`, `PUBLIC_ORIGIN` del CRM
+   de empleados y `MAIL_SENDER`, con los valores documentados en `.env.example`.
+5. La API Cloud Scheduler está habilitada y la tarea semanal ya está creada y pausada: `0 9 * * 1`, zona `Europe/Madrid`,
+   HTTP POST a
+   `https://run.googleapis.com/v2/projects/gestion-alumnos-fp-zgz/locations/europe-west1/jobs/student-manager-mail-health:run`,
+   body `{}`, OAuth con una cuenta de invocación dedicada y alcance cloud-platform.
+   Conceder `roles/run.invoker` sobre ese job a la cuenta de Scheduler; no usar OIDC para
+   llamar a la API de Google. No usar la URL IAP del CRM. No hacen falta claves JSON.
+6. Las tres políticas de supervisión cubren fallos del job, errores de Scheduler y
+   ausencia de ejecuciones completadas durante ocho días. La última usa PromQL sobre
+   la métrica nativa `run.googleapis.com/job/completed_execution_count`: detecta tanto
+   ausencia de series como recuento cero y evalúa cada hora. No depende de un heartbeat
+   escrito por la aplicación ni necesita otro watchdog. La política de ejecución fallida
+   cubre timeout/arranque aunque no se emita JSON. Mantener sin exclusiones los logs del
+   monitor. El HTTP 2xx de Scheduler solo confirma la solicitud, no su resultado.
+
+### Orden de puesta en marcha después de PR y validaciones
+
+1. Publicar una imagen con el código validado y registrar su digest; actualizar CRM y
+   portal conservando sus cuentas, variables, secretos, IAP y permisos actuales.
+2. Crear el job con ese digest y la cuenta/configuración descritos arriba. Dar invocación
+   a la cuenta de Scheduler únicamente sobre ese job:
+   ```sh
+   gcloud run jobs add-iam-policy-binding student-manager-mail-health \
+     --project=gestion-alumnos-fp-zgz --region=europe-west1 \
+     --member=serviceAccount:student-manager-mail-scheduler@gestion-alumnos-fp-zgz.iam.gserviceaccount.com \
+     --role=roles/run.invoker
+   ```
+3. Con canal/políticas aún desactivados, ejecutar la comprobación real una vez y revisar
+   finalización, `mail_probe_completed`, `/mailHealth` y métrica nativa de ejecución.
+   Esa comprobación renueva el token, pero no envía mensajes. No simular revocaciones
+   ni emitir logs sintéticos en producción. Si falla, resolver la causa o registrar el
+   incidente real antes de activar alertas; una ejecución correcta no prueba entrega.
+4. Confirmar por lectura que cada política apunta al canal de Mar, habilitar canal y
+   políticas, y reanudar `student-manager-mail-health-weekly`. Activar ausencia solo tras
+   la primera ejecución para evitar una falsa alarma de instalación. El aviso por fallos
+   reales está autorizado; una prueba de correo no lo está.
+5. Revisar la primera ejecución programada y registrar su resultado. Para verificar la
+   llegada al buzón, solicitar autorización explícita para un único correo de prueba y
+   confirmación de Mar; hasta entonces declarar entrega no comprobada.
+
+No se ha desplegado código ni se ha abierto tráfico a una revisión nueva durante la
+preparación de estos recursos. Pausar Scheduler y deshabilitar canal/políticas permite
+suspender el sistema sin tocar el correo académico ni revocar sus credenciales.
+
+La detección al fallar queda operativa al desplegar los dos servicios y las políticas;
+la detección sin actividad requiere además el job y Scheduler. Costes de Scheduler,
+Logging/Monitoring y job, e IAM, deben revisarse en la activación. No hay temporizadores
+en el proceso web: Cloud Run puede escalar a cero y no garantiza ejecución de fondo.
+
+## Pruebas y recuperación operativa
+
+`npm test` usa un almacén en memoria, errores OAuth ficticios y clientes que prohíben el
+envío. Cubre revocación HTTP 400, cuotas/403/5xx, renovación sin enviar, recuperación,
+reinicio, resultados retrasados, fallos de RTDB y preservación de la incertidumbre de envío.
+Las plantillas comprueban canal explícito, alcance de ambos servicios e instrucciones.
+
+Antes de activar: probar filtros y estados con logs sintéticos en un entorno de prueba,
+validar IAM real del job y entrega autorizada a Mar, y simular fallo/recuperación
+y ausencia del job en ese entorno; la aceptación de las políticas por la API ya está verificada. No revocar el token de producción
+para probar. Esta entrega no afirma haber verificado esos pasos externos.
+
+El correo de incidente incluye el enlace del CRM de empleados, Configuración → Correo,
+la cuenta exacta `thepowerfpzaragoza@thepower.education`, aceptación del permiso de envío,
+y ayuda de Workspace si Mar no puede acceder a ese buzón. Tras recuperar, no reenviar
+automáticamente resultados inciertos: revisar los enviados antes. Los códigos de portal
+pueden solicitarse de nuevo; la dirección usa IAP y no depende de esos códigos.
+
+Fuentes oficiales consultadas:
+- https://developers.google.com/identity/protocols/oauth2#expiration
+- https://developers.google.com/identity/protocols/oauth2/web-server
+- https://cloud.google.com/logging/docs/alerting/monitoring-logs
+
+Fuentes adicionales:
+- https://docs.cloud.google.com/monitoring/alerts/using-channels-api
+- https://docs.cloud.google.com/monitoring/alerts/concepts-indepth
+- https://docs.cloud.google.com/run/docs/execute/jobs-on-schedule

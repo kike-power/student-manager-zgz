@@ -1,5 +1,6 @@
 import {GoogleAuth, OAuth2Client} from 'google-auth-library';
 import {fail} from './policy.js';
+import {classifyMailError} from './mail-health.js';
 export const SEND_SCOPE='https://www.googleapis.com/auth/gmail.send';
 export function createSecretStore(projectId) {
   const auth=new GoogleAuth({projectId,scopes:['https://www.googleapis.com/auth/cloud-platform']});
@@ -51,6 +52,14 @@ export function createGmail({projectId,origin,sender,credentialsSecret='student-
       if(identity?.email_verified!==true||identity.email?.toLowerCase()!==sender)fail(403,'Debes autorizar exactamente la cuenta remitente indicada.');
       await secrets.write(tokenSecret,{sender,clientId,refresh_token:tokens.refresh_token,authorizedAt:new Date().toISOString()});
     },
+    async checkHealth() {
+      const {oauth,clientId}=await client(),token=await secrets.read(tokenSecret);
+      if(token?.sender!==sender||token?.clientId!==clientId||!token?.refresh_token)return {state:'configuration_error'};
+      oauth.setCredentials({refresh_token:token.refresh_token});
+      // A fresh OAuth client has no cached access token: this really tests refresh.
+      try {const result=await oauth.getAccessToken();return {state:result.token?'healthy':'transient_error'};}
+      catch(error) {return {state:classifyMailError(error)};}
+    },
     async send({to,subject,text}) {
       if(!enabled)fail(503,'Los envíos de correo están desactivados.');
       const {oauth,clientId}=await client(), token=await secrets.read(tokenSecret);
@@ -58,7 +67,7 @@ export function createGmail({projectId,origin,sender,credentialsSecret='student-
       oauth.setCredentials({refresh_token:token.refresh_token});
       // Do not retry message POSTs: an interrupted response can already be accepted.
       try {const {data}=await oauth.request({url:'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',method:'POST',data:{raw:mimeMessage(sender,to,subject,text)},retry:false,timeout:15000});if(!data.id)throw new Error('Missing Gmail message id');return data.id;}
-      catch(error) {const status=error.response?.status;const e=new Error(status===401||status===403?'Google ha rechazado la autorización de correo. Vuelve a conectar la cuenta.':'No se ha podido confirmar el envío con Gmail.');e.status=502;e.uncertain=!status||status>=500;throw e;}
+      catch(error) {const status=error.response?.status;const e=new Error(classifyMailError(error)==='reconnect_required'?'Google ha rechazado la autorización de correo. Vuelve a conectar la cuenta.':status===403?'Google ha rechazado el envío. Dirección debe revisar los permisos y la configuración del correo.':'No se ha podido confirmar el envío con Gmail.');e.status=502;e.mailHealth=classifyMailError(error);e.uncertain=!status||status>=500;throw e;}
     }
   };
 }
