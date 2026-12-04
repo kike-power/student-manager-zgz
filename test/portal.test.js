@@ -117,3 +117,11 @@ test('oversized or malformed submissions and expired withdrawals are refused',as
  for(const data of ['data:text/plain;base64,INVALID!', 'data:text/plain;base64,'+Buffer.alloc(5*1024*1024+1).toString('base64')])await f.call('post','/api/submissions',cookie).send(submission({file:{nombre:'file.txt',data}})).expect(400);
  f.root().app.tareas.a1.t.fecha='2000-01-01';await f.call('post','/api/submissions',cookie).send({alumnoId:'a1',tareaId:'t',action:'delete'}).expect(403);assert.equal(f.saves(),0);
 });
+test('portal accounts behind the same IP have independent authenticated quotas',async()=>{
+ const f=fixture(),familyCookie=await f.login(),studentCookie=await f.login(student.email);
+ for(let i=0;i<150;i++)await f.call('get','/api/database',familyCookie).expect(200);
+ const blocked=await f.call('get','/api/database',familyCookie).expect(429);
+ assert.match(blocked.body.error,/Demasiadas peticiones/);
+ await f.call('get','/api/database',studentCookie).expect(200);
+ await f.call('get','/api/database',familyCookie).set('X-Forwarded-For','192.0.2.2').expect(429);
+});

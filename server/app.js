@@ -44,7 +44,12 @@ export function createApp({ store, fileStore, mail, portalAuth, portalUrl, verif
   app.get('/auth-config',(_req,res)=>res.json({mode:portalAuth?'portal':'google',portalUrl:portalUrl||''}));
   if(portalAuth)mountPortalAuth({app,portalAuth,store,origin,production});
   app.get('/healthz', (_req,res) => res.json({ok:true}));
-  app.use('/api', rateLimit({windowMs:60000, limit:150, standardHeaders:'draft-8',legacyHeaders:false}));
+  const limitOptions={windowMs:60000, limit:150, standardHeaders:'draft-8',legacyHeaders:false,
+    message:{error:'Demasiadas peticiones. Espera antes de volver a intentarlo.'}};
+  // Retain an IP budget for failed authentication. Authorized traffic must not
+  // exhaust a school's shared network budget, even when its own quota is exceeded.
+  app.use('/api', rateLimit({...limitOptions, skipSuccessfulRequests:true,
+    requestWasSuccessful:req => Boolean(req.user)}));
   app.use('/api', async(req,res,next) => {
     try {
       // Custom header + exact origin excludes cross-site form and fetch mutations.
@@ -59,6 +64,8 @@ export function createApp({ store, fileStore, mail, portalAuth, portalUrl, verif
       next();
     } catch(error) { next(error); }
   });
+  // Only a resolved, active account can supply this key; never trust email headers.
+  app.use('/api', rateLimit({...limitOptions, keyGenerator:req => 'user:'+req.user.id}));
   app.use('/api', express.json({limit:'12mb'}));
   if(!portalAuth)mountMailRoutes({app,store,mail,verifyIdentity,resolveUser});
   const transaction = async(req, action) => store.transaction(root => {
