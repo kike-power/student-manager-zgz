@@ -3,7 +3,7 @@
 ## Estado de esta entrega (4 de diciembre de 2026)
 
 Solución publicada y activa desde el **4 de diciembre de 2026**, sin fusionar
-[PR #3](https://github.com/kike-power/student-manager-zgz/pull/3) y sin correos de prueba.
+[PR #3](https://github.com/kike-power/student-manager-zgz/pull/3) y con una prueba de aviso autorizada posteriormente.
 Destinatario confirmado: **mar.esteban@thepower.education**. El canal y las seis políticas
 están habilitados; Scheduler está habilitado para los lunes a las 09:00 Europe/Madrid.
 
@@ -71,10 +71,10 @@ El canal devuelve `enabled=true`, `type=email` y la dirección exacta de Mar; la
 verificación pendiente indicado por Google en este canal. No se llamó a
 `sendVerificationCode`, a pruebas de canal ni a Gmail messages/send.
 
-**La recepción en el buzón no está comprobada.** Si se autoriza más adelante una prueba,
-coordinar con Mar un único aviso y confirmar recepción o revisar spam y el remitente
-`alerting-noreply@google.com`. Activación del canal y renovación correcta no prueban entrega.
-No se han emitido logs sintéticos ni provocado una revocación en producción. La primera
+**La recepción en el buzón no está comprobada.** Se autorizó y generó una prueba
+posterior, detallada al final de este documento. Mar debe confirmar recepción o revisar
+spam y el remitente `alerting-noreply@google.com`. Activación del canal y renovación correcta no prueban entrega.
+La prueba autorizada utilizó un log aislado y no provocó una revocación real. La primera
 comprobación natural del lunes todavía no ha ocurrido; su misma ruta de Scheduler sí
 se ejecutó manualmente con éxito.
 
@@ -231,3 +231,45 @@ asignarles el tráfico sin alterar secretos o datos. La imagen anterior era
 Si se suspende el monitor, pausar Scheduler y deshabilitar la política de ausencia para
 evitar un aviso esperado ocho días después; deshabilitar también canal/políticas si se
 quieren suspender todas las notificaciones. No borrar el token ni los datos académicos.
+
+## Prueba autorizada del canal — 4 de diciembre de 2026
+
+El usuario autorizó un único aviso de prueba a Mar. Se creó una política temporal
+`17079769982601495289`, dirigida solo al canal existente de Mar, con asunto
+**PRUEBA autorizada - CRM Zaragoza - Sin revocación real**, documentación indicando que
+no debía reconectar ni cambiar credenciales, y notificaciones únicamente de apertura,
+sin recordatorios ni aviso de cierre, limitadas a una por día.
+
+La primera señal de log a las 11:06:52 UTC no abrió un incidente durante la propagación
+de la política nueva. Se reemitió el mismo test lógico a las 11:12:05 UTC manteniendo
+la limitación de una notificación; Monitoring abrió **un único incidente** a las
+11:12:59 UTC (12:12:59 en Madrid), observado en la consola:
+`0.oftay3sr3d7f`, referencia `crm-mail-test-20261204-task36e880df`.
+La política temporal se deshabilitó y eliminó después de comprobar el incidente;
+quedan solo las seis políticas operativas. Los logs de prueba se conservan como evidencia
+pasiva; no pueden volver a activar ninguna política existente.
+
+Esto demuestra generación del aviso configurado para el canal de Mar, **no entrega
+confirmada ni lectura**. La consulta de `notification_channel_events` no devolvió eventos
+ni errores; no existe un recibo SMTP o ID de mensaje disponible en estas herramientas.
+No se accedió a su buzón, no se envió desde Gmail ni se leyó, renovó o alteró el token real
+durante esta prueba. La confirmación de Mar sigue pendiente y no se debe repetir el correo.
+
+### Hallazgo y corrección de la alerta inicial de ausencia
+
+Al revisar el historial se detectó un incidente ajeno a la prueba:
+`0.oftaryvidyz4`, abierto a las 11:05:31 UTC por la política de ausencia. No era revocación.
+La evaluación horaria de las 11:00 UTC precedía a la primera ejecución válida de las
+11:00:37 UTC: la consulta histórica devolvía ausencia aunque la consulta actual no.
+Por ello la validación en tiempo real antes de activar no evitó esa falsa alarma inicial.
+No se dispone de confirmación de recepción de ese posible aviso adicional a Mar.
+
+Se corrigió la política desplegada y su generador con una condición de arranque
+`and on() (vector(time()) >= 1796382037)`, excluyendo evaluaciones anteriores a la primera
+comprobación válida. La regla sigue habilitada; se añadió una pausa temporal exclusiva
+para ella hasta el **4 de diciembre a las 12:01 UTC (13:01 Madrid)**, que termina sola
+cuando la siguiente evaluación horaria ya contiene la ejecución. ID de pausa:
+`107340885507406902418623468487851196610`. Las otras cinco políticas, el canal y Scheduler
+permanecen habilitados. El cierre manual del incidente no fue admitido mientras su estado
+evaluado seguía activo; la pausa solicita su cierre según el comportamiento de Monitoring.
+No se envió un segundo correo de corrección: solo estaba autorizada una prueba.

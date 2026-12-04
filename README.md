@@ -291,5 +291,5 @@ de alertas y el job semanal están **activos**: el canal confirmado de Mar Esteb
 seis políticas están habilitados, con comprobación los lunes a las 09:00 Europe/Madrid.
 Se verificó una renovación real sin enviar mensajes, iniciada mediante Scheduler.
 Ver [operación del monitor](docs/mail-monitoring.md) para evidencia, deduplicación,
-recuperación y reversión. No se ha enviado un correo de prueba ni comprobado su recepción
-por Mar; la PR permanece abierta y sin fusionar.
+recuperación y reversión. Se generó después una única prueba autorizada por el canal de Mar; su recepción
+sigue sin confirmar. La PR permanece abierta y sin fusionar.
