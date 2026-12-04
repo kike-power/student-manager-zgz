@@ -287,7 +287,9 @@ bucket y de los índices/perfiles privados gestionados por el servidor.
 La implementación incluye detección de fallos de autorización en CRM y portal, estado
 privado persistente, eventos saneados para avisos independientes de Gmail mediante
 Cloud Monitoring y una comprobación de renovación sin enviar mensajes. La configuración
-de alertas y el job semanal están **pendientes de activación**; el canal confirmado de
-Mar Esteban y las seis políticas están creados y desactivados, con la programación pausada. Ver [operación del monitor](docs/mail-monitoring.md)
-para deduplicación, recuperación, pruebas y configuración que falta. No se ha desplegado
-ni enviado ningún correo como parte de esta implementación.
+de alertas y el job semanal están **activos**: el canal confirmado de Mar Esteban y las
+seis políticas están habilitados, con comprobación los lunes a las 09:00 Europe/Madrid.
+Se verificó una renovación real sin enviar mensajes, iniciada mediante Scheduler.
+Ver [operación del monitor](docs/mail-monitoring.md) para evidencia, deduplicación,
+recuperación y reversión. No se ha enviado un correo de prueba ni comprobado su recepción
+por Mar; la PR permanece abierta y sin fusionar.

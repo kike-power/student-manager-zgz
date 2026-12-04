@@ -2,40 +2,81 @@
 
 ## Estado de esta entrega (4 de diciembre de 2026)
 
-Código preparado para PR, sin despliegue ni correos de prueba. El usuario ha confirmado
-**mar.esteban@thepower.education**. Se creó el canal email nativo de Monitoring y seis
-políticas desactivadas, se habilitó Scheduler y se preparó la programación semanal
-pausada. **La vigilancia todavía no está activa**: falta publicar la imagen validada,
-crear el job y activar los recursos en el orden indicado abajo.
+Solución publicada y activa desde el **4 de diciembre de 2026**, sin fusionar
+[PR #3](https://github.com/kike-power/student-manager-zgz/pull/3) y sin correos de prueba.
+Destinatario confirmado: **mar.esteban@thepower.education**. El canal y las seis políticas
+están habilitados; Scheduler está habilitado para los lunes a las 09:00 Europe/Madrid.
 
-Recursos creados en `gestion-alumnos-fp-zgz` (región `europe-west1`):
+## Evidencia de publicación y activación
+
+- Código publicado: commit `8c41da613c0f54fa06ca622ad1dc4ef09b6ea8c5`, con las dos ejecuciones
+  CI correctas, 92 pruebas y auditoría sin vulnerabilidades antes de publicar.
+- Cloud Build `b3e24f7e-79f5-49fd-ac91-8e6305378cd9`: `SUCCESS`.
+- Imagen inmutable:
+  `europe-west1-docker.pkg.dev/gestion-alumnos-fp-zgz/student-manager/app@sha256:22dbb5c1bf7643efb0b0a64fb3bed7647fda01f02803d86dc9c34f7d6443adfe`.
+- CRM: revisión `student-manager-zgz-mail8c41da6`, lista y con el 100 % del tráfico.
+- Portal: revisión `student-manager-portal-mail8c41da6`, lista y con el 100 % del tráfico.
+- Se compararon las especificaciones e IAM antes y después: solo cambió la imagen del
+  runtime; se conservaron variables, referencias a secretos, cuentas, recursos, probes,
+  permisos e IAP. Las revisiones primero se publicaron sin tráfico.
+- Job `student-manager-mail-health`, ejecución `student-manager-mail-health-6d4mr`:
+  `Completed=True`, una tarea correcta, finalizada el 4 de diciembre a las 11:00:40 UTC.
+  La ejecución se solicitó mediante Scheduler, verificando OAuth y `roles/run.invoker`.
+- Logs `mail_health` y `mail_probe_completed`: `healthy`, a las 11:00:36 UTC.
+  `/mailHealth` confirma el estado persistido `healthy`, fuente `probe`.
+  La renovación real ocurrió dentro del job con su cuenta dedicada; no se extrajo ni
+  mostró el token, no se cambió la versión del secreto y no se llamó a messages/send.
+- La consulta PromQL de ausencia pasó de un resultado de ausencia antes de la ejecución
+  a resultado vacío después de ingerirse la métrica. Solo entonces se activó esa política.
+- Scheduler: `ENABLED`, último intento correcto; próxima fecha prevista 7 de diciembre
+  de 2026 a las 08:00 UTC (09:00 en Madrid). Un intento manual con la programación pausada
+  fue rechazado sin ejecutar; se reanudó antes de invocar la ejecución comprobada.
+- Comprobaciones HTTP sin sesión: CRM redirige a IAP (302); portal `/` y `/auth-config`
+  responden 200, `/api/mail/status` responde 401 y `/healthz/` devuelve `{"ok":true}`.
+  `/healthz` sin barra devuelve 404 en el frontal de Google; no se usó como evidencia
+  de fallo de la aplicación ni como señal de la vigilancia de correo.
+
+## Recursos activos
+
+Recursos en `gestion-alumnos-fp-zgz`, región `europe-west1` cuando corresponde:
 
 | Recurso | Identificador / estado |
 | --- | --- |
-| Canal email Mar | `12835623088466978231`, desactivado |
-| Fallo de correo | política `14895246214089865893`, desactivada |
-| Recuperación | política `3577249395468614738`, desactivada |
-| Fallo interno del monitor | política `12584359088925215959`, desactivada |
-| Ocho días sin ejecuciones | política `12584359088925213891`, desactivada |
-| Ejecución fallida | política `14895246214089864550`, desactivada |
-| Error de Scheduler | política `515443343941511236`, desactivada |
-| Programación | `student-manager-mail-health-weekly`, pausada, lunes 09:00 Europe/Madrid |
+| Canal email Mar | `12835623088466978231`, habilitado |
+| Fallo de correo | política `14895246214089865893`, habilitada |
+| Recuperación | política `3577249395468614738`, habilitada |
+| Fallo interno del monitor | política `12584359088925215959`, habilitada |
+| Ocho días sin ejecuciones | política `12584359088925213891`, habilitada |
+| Ejecución fallida | política `14895246214089864550`, habilitada |
+| Error de Scheduler | política `515443343941511236`, habilitada |
+| Programación | `student-manager-mail-health-weekly`, habilitada |
 | Cuenta del job | `student-manager-mail-check@gestion-alumnos-fp-zgz.iam.gserviceaccount.com` |
 | Cuenta invocadora | `student-manager-mail-scheduler@gestion-alumnos-fp-zgz.iam.gserviceaccount.com` |
 
 La cuenta del job tiene `roles/firebasedatabase.admin` en este proyecto dedicado y
 `roles/secretmanager.secretAccessor` solo en `student-manager-mail-oauth` y
 `student-manager-mail-token`. No tiene claves JSON, escritura de secretos ni permisos
-de adjuntos. La cuenta invocadora no recibe permisos sobre el proyecto; falta asignar
-`roles/run.invoker` al job concreto cuando exista. No se ha creado un job con una imagen
-antigua que carecería de su punto de entrada.
+de adjuntos. La cuenta invocadora tiene `roles/run.invoker` únicamente sobre este job.
 
 La API aceptó las seis políticas; para una ventana PromQL de ocho días exigió evaluación
-cada hora (se corrigió desde cinco minutos). La lectura posterior verificó los filtros, textos, canal y estado de las seis políticas
-contra las definiciones locales (normalizando el umbral cero omitido por protobuf).
-El canal no devuelve `verificationStatus`: no se interpreta como entrega verificada.
-No se llamó a `sendVerificationCode`, a pruebas de canal ni a Gmail messages/send;
-no se leyeron valores de secretos ni se renovó el token real.
+cada hora. La lectura posterior verificó los filtros, textos y canal contra las definiciones
+locales (normalizando el umbral cero omitido por protobuf); al activarlas se cambió `enabled`.
+La generación local mantiene `enabled=false` por seguridad para instalaciones nuevas:
+no volver a aplicar esas plantillas completas sobre los recursos activos sin revisar ese campo.
+
+## Canal y límites de verificación
+
+El canal devuelve `enabled=true`, `type=email` y la dirección exacta de Mar; la API omite
+`verificationStatus`, no lo marca `UNVERIFIED` ni solicita un código. No hay un paso de
+verificación pendiente indicado por Google en este canal. No se llamó a
+`sendVerificationCode`, a pruebas de canal ni a Gmail messages/send.
+
+**La recepción en el buzón no está comprobada.** Si se autoriza más adelante una prueba,
+coordinar con Mar un único aviso y confirmar recepción o revisar spam y el remitente
+`alerting-noreply@google.com`. Activación del canal y renovación correcta no prueban entrega.
+No se han emitido logs sintéticos ni provocado una revocación en producción. La primera
+comprobación natural del lunes todavía no ha ocurrido; su misma ruta de Scheduler sí
+se ejecutó manualmente con éxito.
 
 ## Diseño
 
@@ -82,10 +123,10 @@ Los permisos/API de envío no se verifican por completo con la renovación: tamb
 vigilan los envíos reales. No ejecutar este comando localmente con credenciales reales
 como parte de las pruebas de esta entrega.
 
-Para activar, en un cambio de infraestructura autorizado posterior:
+Procedimiento de instalación o futura repetición controlada (ya completado en este proyecto):
 
 1. Revisar el canal ya creado y comprobar `labels.email_address`, `type=email` y
-   `enabled=false`. No duplicarlo. La API puede omitir el estado de verificación para
+   `enabled=true` en este proyecto activo. No duplicarlo. La API puede omitir el estado de verificación para
    tipos que no lo requieren; no confundirlo con una confirmación de recepción.
    Si exige verificación, coordinarla con Mar. La prueba de entrega necesita autorización
    explícita y sigue pendiente: no usar incidentes sintéticos en producción para forzarla.
@@ -105,7 +146,7 @@ Para activar, en un cambio de infraestructura autorizado posterior:
    de base documentados en el README; validar IAM en la prueba de integración.
    Variables: `GOOGLE_CLOUD_PROJECT`, `FIREBASE_DATABASE_URL`, `PUBLIC_ORIGIN` del CRM
    de empleados y `MAIL_SENDER`, con los valores documentados en `.env.example`.
-5. La API Cloud Scheduler está habilitada y la tarea semanal ya está creada y pausada: `0 9 * * 1`, zona `Europe/Madrid`,
+5. La API Cloud Scheduler está habilitada y la tarea semanal está activa: `0 9 * * 1`, zona `Europe/Madrid`,
    HTTP POST a
    `https://run.googleapis.com/v2/projects/gestion-alumnos-fp-zgz/locations/europe-west1/jobs/student-manager-mail-health:run`,
    body `{}`, OAuth con una cuenta de invocación dedicada y alcance cloud-platform.
@@ -144,8 +185,7 @@ Para activar, en un cambio de infraestructura autorizado posterior:
    llegada al buzón, solicitar autorización explícita para un único correo de prueba y
    confirmación de Mar; hasta entonces declarar entrega no comprobada.
 
-No se ha desplegado código ni se ha abierto tráfico a una revisión nueva durante la
-preparación de estos recursos. Pausar Scheduler y deshabilitar canal/políticas permite
+Pausar Scheduler y deshabilitar canal/políticas permite
 suspender el sistema sin tocar el correo académico ni revocar sus credenciales.
 
 La detección al fallar queda operativa al desplegar los dos servicios y las políticas;
@@ -161,9 +201,10 @@ reinicio, resultados retrasados, fallos de RTDB y preservación de la incertidum
 Las plantillas comprueban canal explícito, alcance de ambos servicios e instrucciones.
 
 Antes de activar: probar filtros y estados con logs sintéticos en un entorno de prueba,
-validar IAM real del job y entrega autorizada a Mar, y simular fallo/recuperación
-y ausencia del job en ese entorno; la aceptación de las políticas por la API ya está verificada. No revocar el token de producción
-para probar. Esta entrega no afirma haber verificado esos pasos externos.
+simular fallo/recuperación y ausencia del job en ese entorno. IAM real, renovación,
+invocación de Scheduler y aceptación de las políticas por la API ya están verificados;
+la entrega autorizada a Mar sigue sin comprobarse. No revocar el token de producción
+para probar. No se afirma haber verificado la entrega externa ni una revocación real.
 
 El correo de incidente incluye el enlace del CRM de empleados, Configuración → Correo,
 la cuenta exacta `thepowerfpzaragoza@thepower.education`, aceptación del permiso de envío,
@@ -180,3 +221,13 @@ Fuentes adicionales:
 - https://docs.cloud.google.com/monitoring/alerts/using-channels-api
 - https://docs.cloud.google.com/monitoring/alerts/concepts-indepth
 - https://docs.cloud.google.com/run/docs/execute/jobs-on-schedule
+
+## Reversión
+
+Ante una regresión del CRM/portal, las revisiones anteriores conservadas son
+`student-manager-zgz-00012-tgq` y `student-manager-portal-00007-w8c`; se puede volver a
+asignarles el tráfico sin alterar secretos o datos. La imagen anterior era
+`sha256:855ad5ab8a17831912ac451e38853c68f77b201fc9b3d91bfccb47fbbd27f3b5`.
+Si se suspende el monitor, pausar Scheduler y deshabilitar la política de ausencia para
+evitar un aviso esperado ocho días después; deshabilitar también canal/políticas si se
+quieren suspender todas las notificaciones. No borrar el token ni los datos académicos.
