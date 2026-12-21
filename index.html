@@ -907,19 +907,19 @@ tbody td{padding:10px 16px;color:var(--tx);vertical-align:middle}
 
       <div class="page" id="page-notas">
         <div class="phead">
-          <div><h2>Calificaciones</h2><p>Las notas se guardan en la nube automáticamente</p></div>
-          <button class="btn btn-s" onclick="saveNotas()">💾 Guardar notas</button>
+          <div><h2>Calificaciones</h2><p>Introduce todas las notas del alumno/a y pulsa «Guardar notas» al terminar</p></div>
+          <div style="display:flex;align-items:center;gap:10px"><span id="notasPendiente" style="display:none;font-size:12px;color:var(--wa);font-weight:500">● Cambios sin guardar</span><button class="btn btn-s" onclick="saveNotas()">💾 Guardar notas</button></div>
         </div>
         <div class="toolbar">
-          <select id="notaAlSel" class="f1" onchange="renderNotas()"></select>
-          <select id="notaEvaSel" onchange="renderNotas()">
+          <select id="notaAlSel" class="f1" onchange="cambiarVistaNotas()"></select>
+          <select id="notaEvaSel" onchange="cambiarVistaNotas()">
             <option value="1">1.ª Evaluación</option><option value="2">2.ª Evaluación</option><option value="3">3.ª Evaluación</option>
           </select>
         </div>
         <div id="notaEvaInfo" style="margin-bottom:14px"></div>
         <div class="card"><div class="card-body">
           <table><thead><tr><th>Módulo</th><th>Nota (0–10)</th><th>Calificación</th><th>Profesor/a</th></tr></thead>
-          <tbody id="tbNotas"></tbody></table>
+          <tbody id="tbNotas" oninput="marcarNotasSinGuardar()"></tbody></table>
         </div></div>
         <div id="notaMedia" style="margin-top:14px"></div>
       </div>
@@ -4702,6 +4702,7 @@ function filaRubrica(aid, eva, mat, mk, rub, n, canEdit, profTxt){
   const celdaNota = canEdit
     ? `<input class="${gcClass(nota)}" type="number" min="0" max="10" step="0.1" value="${nota!==null?nota:''}" data-mat="${rubEsc(mat)}" data-rub="1" data-auto="${auto!==null?auto:''}" data-manual="${manual?'1':''}" oninput="updRubNota(this)" onchange="finRubNota(this)" title="Nota calculada con tareas + rúbrica. Escribe otra para cambiarla a mano.">
        <div class="rub-sub rub-formula" style="margin-top:4px">${textoNota}</div>
+       <button class="btn btn-sm" style="margin-top:4px" onclick="redondearNota(this)" title="Redondea la nota del módulo al número entero más próximo">Redondear</button>
        <button class="btn btn-sm rub-reset" style="margin-top:4px;${manual?'':'display:none'}" onclick="resetRubNota(this)">↺ Usar el cálculo</button>`
     : `<span id="modcalc-${mk}" class="${rubNotaClass(nota)}">${nota!==null?nota.toFixed(1):'—'}</span>
        <div class="rub-sub" style="margin-top:4px">${manual?'✎ Nota ajustada manualmente':textoFormula(tf.media,mr,rub.pesoTareas)}</div>`;
@@ -4765,7 +4766,7 @@ window.resetRubNota = (el) => {
   const row=el.closest('.rub-panel'); if(!row) return;
   const inp=row.querySelector('input[data-rub]');
   inp.dataset.manual=''; inp.value=inp.dataset.auto; inp.className=gcClass(inp.dataset.auto);
-  pintarNotaRub(row); updMed();
+  pintarNotaRub(row); updMed(); marcarNotasSinGuardar();
 };
 // Si se deja el campo vacío al salir, vuelve al cálculo automático
 window.finRubNota = (inp) => { if(inp.value==='') window.resetRubNota(inp); };
@@ -4813,11 +4814,55 @@ window.saveRubrica = async () => {
 };
 
 // ─── NOTAS ────────────────────────────────────────────────────────────────────
+// Mismo criterio que el servidor (moduleAllowed en server/policy.js): dirección,
+// tutoría del grado del alumno o profesor asignado al módulo en ese grado. Si el
+// cliente dejara editar un módulo que el servidor no permite, se rechazaría todo
+// el guardado de la evaluación.
+function puedeCalificar(al, mat){
+  if(!cu || !al) return false;
+  if(isDirector(cu)) return true;
+  if(isTutor(cu) && (cu.grupos||[]).includes(al.grupo)) return true;
+  return isProfesor(cu) && DB.asignaciones?.[safeKey(al.grupo)]?.profesores?.[safeKey(mat)]===cu.id;
+}
+// Notas escritas y todavía sin guardar. La sincronización en segundo plano
+// (cada 15 s) vuelve a pintar la página activa; mientras haya un borrador del
+// mismo alumno y evaluación no se repinta la tabla, para no borrar lo escrito.
+let notasBorrador=null;
+function vistaNotasActual(){
+  return { aid:document.getElementById('notaAlSel').value, eva:parseInt(document.getElementById('notaEvaSel').value) };
+}
+function pintarAvisoNotas(){
+  const el=document.getElementById('notasPendiente');
+  if(el) el.style.display=notasBorrador?'':'none';
+}
+window.marcarNotasSinGuardar = () => {
+  const vista=document.getElementById('tbNotas')?.dataset.vista;
+  if(!vista) return;
+  const v=vistaNotasActual();
+  if(vista!==v.aid+'|'+v.eva) return;
+  notasBorrador=v; pintarAvisoNotas();
+};
+window.cambiarVistaNotas = () => {
+  const v=vistaNotasActual();
+  if(notasBorrador && (notasBorrador.aid!==v.aid || notasBorrador.eva!==v.eva)){
+    if(!confirm('Hay notas sin guardar en este alumno/a y evaluación.\n\nSi cambias ahora, se perderán. ¿Quieres descartarlas?')){
+      document.getElementById('notaAlSel').value=notasBorrador.aid;
+      document.getElementById('notaEvaSel').value=String(notasBorrador.eva);
+      return;
+    }
+    notasBorrador=null;
+  }
+  renderNotas();
+};
+window.addEventListener('beforeunload', e => { if(notasBorrador){ e.preventDefault(); e.returnValue=''; } });
 window.renderNotas = function renderNotas(){
   const aid=document.getElementById('notaAlSel').value;
   const eva=parseInt(document.getElementById('notaEvaSel').value);
   if(!aid)return;
   const al=DB.alumnos[aid];if(!al)return;
+  const tb=document.getElementById('tbNotas');
+  if(notasBorrador && notasBorrador.aid===aid && notasBorrador.eva===eva && tb.dataset.vista===aid+'|'+eva){ pintarAvisoNotas(); return; }
+  notasBorrador=null; pintarAvisoNotas();
   const asigs=asigDeGrupo(al.grupo);
   const notasEva=getNotas(aid,eva);
   const raEva=DB.notasRA?.[aid]?.[eva]||{};
@@ -4832,10 +4877,11 @@ window.renderNotas = function renderNotas(){
     } else infoEl.innerHTML='';
   }
   const bloqueado = !abierta && !isDirector(cu);
-  document.getElementById('tbNotas').innerHTML=asigs.map(mat=>{
+  tb.dataset.vista=aid+'|'+eva;
+  tb.innerHTML=asigs.map(mat=>{
     const mk=safeKey(mat);
     const n=notasEva[mk]??'';
-    const canEdit=(isDirector(cu)||isTutor(cu)||(isProfesor(cu)&&(cu.materias||[]).includes(mat)))&&!bloqueado;
+    const canEdit=puedeCalificar(al,mat)&&!bloqueado;
     const rub=getRubCfg(mat);
     if(rub) return filaRubrica(aid,eva,mat,mk,rub,n,canEdit,profDeAsig(al.grupo,mat));
     const rubBtn=canEdit?`<button class="btn btn-sm btn-ic" data-mat="${rubEsc(mat)}" onclick="abrirRubrica(this)" title="Calcular la nota con la media de las tareas + una rúbrica (p. ej. comportamiento)">＋ Tareas + rúbrica</button>`:'';
@@ -4854,10 +4900,23 @@ window.renderNotas = function renderNotas(){
       const hintTareasRA = tfRA.total===0 ? '' : tfRA.media===null
         ? `<div class="rub-sub" style="margin-top:6px">📝 Ninguna tarea de este módulo tiene nota todavía (0 de ${tfRA.total})</div>`
         : `<div class="rub-sub" style="margin-top:6px">📝 Media de tareas: <strong class="${nClass(tfRA.media)}">${tfRA.media.toFixed(1)}</strong> <span style="color:var(--tx3)">(${tfRA.n} de ${tfRA.total} con nota)</span></div>`;
+      // La nota del módulo es la media de los RA, pero quien califica puede
+      // redondearla o ajustarla. Si la guardada no coincide con la media, es manual.
+      const raNums=ras.map((ra,i)=>parseFloat(raVals[i])).filter(v=>!isNaN(v));
+      const autoRA=raNums.length?round1(mediaDe(raNums)):null;
+      const nNum=(n===''||n==null)?NaN:parseFloat(n);
+      const manualRA=!isNaN(nNum)&&(autoRA===null||round1(nNum)!==autoRA);
+      const notaRA=manualRA?round1(nNum):autoRA;
+      const celdaRA=canEdit
+        ? `<input class="${gcClass(notaRA)}" type="number" min="0" max="10" step="0.1" value="${notaRA!==null?notaRA:''}" data-mat="${rubEsc(mat)}" data-mk="${rubEsc(mk)}" data-ranota="1" data-auto="${autoRA!==null?autoRA:''}" data-manual="${manualRA?'1':''}" oninput="updRANota(this)" onchange="finRANota(this)" title="Media de los RA. Puedes redondearla o escribir otra nota.">
+           <div class="rub-sub ra-formula" style="margin-top:4px">${textoNotaRA(manualRA,autoRA)}</div>
+           <button class="btn btn-sm" style="margin-top:4px" onclick="redondearNota(this)" title="Redondea la nota del módulo al número entero más próximo">Redondear</button>
+           <button class="btn btn-sm ra-reset" style="margin-top:4px;${manualRA?'':'display:none'}" onclick="resetRANota(this)">↺ Usar la media</button>`
+        : `<span id="modcalc-${mk}" class="${gcClass(n)}" style="display:inline-block;padding:4px 10px;border-radius:6px;font-weight:600">${n!==''?n:'—'}</span>
+           <div style="font-size:10px;color:var(--tx3);margin-top:3px">Media de RA</div>`;
       return `<tr><td><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span>${mat}</span>${rubBtn}</div><div style="margin-top:6px">${raRows}</div>${hintTareasRA}</td>
-      <td><span id="modcalc-${mk}" class="${gcClass(n)}" style="display:inline-block;padding:4px 10px;border-radius:6px;font-weight:600">${n!==''?n:'—'}</span>
-      <div style="font-size:10px;color:var(--tx3);margin-top:3px">Media de RA</div></td>
-      <td id="gc-${mk}">${calTexto(n)}</td>
+      <td>${celdaRA}</td>
+      <td id="gc-${mk}">${calTexto(canEdit?notaRA:n)}</td>
       <td style="color:var(--tx3);font-size:12px">${profDeAsig(al.grupo,mat)}</td></tr>`;
     }
     const tfPlano=mediaTareas(tareasEvaluacion(aid,mat,eva), false);
@@ -4888,21 +4947,62 @@ window.guardarUsarMedia = () => {
   const val=parseFloat(document.getElementById('usarMediaInput').value);
   if(isNaN(val)){ alert('Escribe una nota válida (0-10).'); return; }
   const inp=Array.from(document.querySelectorAll('input.ginput')).find(i=>i.dataset.mk===mk);
-  if(inp){ inp.value=round1(val); inp.className=gcClass(val); updMed(); }
+  if(inp){ inp.value=round1(val); inp.className=gcClass(val); updMed(); marcarNotasSinGuardar(); }
   closeModal('mUsarMedia');
 };
+function textoNotaRA(manual, auto){
+  return manual ? `✎ Nota ajustada · media de RA: ${auto!==null?auto.toFixed(1):'—'}` : 'Media de RA';
+}
+function inputNotaRA(mk){
+  return Array.from(document.querySelectorAll('#tbNotas input[data-ranota]')).find(i=>i.dataset.mk===mk)||null;
+}
+function pintarNotaRA(inp){
+  const td=inp.closest('td'), auto=inp.dataset.auto===''?null:parseFloat(inp.dataset.auto);
+  const manual=inp.dataset.manual==='1';
+  td.querySelector('.ra-formula').textContent=textoNotaRA(manual,auto);
+  td.querySelector('.ra-reset').style.display=manual?'':'none';
+  const gc=document.getElementById('gc-'+inp.dataset.mk);
+  if(gc) gc.textContent=calTexto(parseFloat(inp.value));
+}
+// Recalcula la media del módulo al cambiar la nota de un RA
 function updModRA(mk){
   const inputs=document.querySelectorAll(`.ra-input[data-mat]`);
   const vals=Array.from(inputs).filter(i=>safeKey(i.dataset.mat)===mk).map(i=>parseFloat(i.value)).filter(v=>!isNaN(v));
-  const med=vals.length?(vals.reduce((s,n)=>s+n,0)/vals.length):null;
-  const disp=document.getElementById('modcalc-'+mk);
-  if(disp){ disp.textContent=med!==null?med.toFixed(1):'—'; disp.className=gcClass(med); }
-  const gc=document.getElementById('gc-'+mk);
-  if(gc) gc.textContent=calTexto(med);
+  const med=mediaDe(vals);
+  const auto=med===null?null:round1(med);
+  const inp=inputNotaRA(mk);
+  if(inp){
+    inp.dataset.auto=auto!==null?auto:'';
+    // Si la nota del módulo no se ha ajustado a mano, sigue a la media
+    if(inp.dataset.manual!=='1'){ inp.value=auto!==null?auto:''; inp.className=gcClass(auto); }
+    pintarNotaRA(inp);
+  }
   updMed();
 }
+// La nota del módulo con RA se puede redondear o escribir encima de la media
+window.updRANota = (inp) => {
+  const v=parseFloat(inp.value), auto=inp.dataset.auto===''?NaN:parseFloat(inp.dataset.auto);
+  inp.dataset.manual=(!isNaN(v)&&(isNaN(auto)||round1(v)!==round1(auto)))?'1':'';
+  inp.className=gcClass(v);
+  pintarNotaRA(inp); updMed();
+};
+window.resetRANota = (el) => {
+  const inp=el.closest('td').querySelector('input[data-ranota]'); if(!inp) return;
+  inp.dataset.manual=''; inp.value=inp.dataset.auto; inp.className=gcClass(inp.dataset.auto);
+  pintarNotaRA(inp); updMed(); marcarNotasSinGuardar();
+};
+window.finRANota = (inp) => { if(inp.value==='') window.resetRANota(inp); };
+// Redondea al entero más próximo la nota del módulo (media de RA o tareas + rúbrica)
+window.redondearNota = (btn) => {
+  const inp=btn.closest('td').querySelector('input[data-ranota],input[data-rub]'); if(!inp) return;
+  let v=parseFloat(inp.value);
+  if(isNaN(v)) v=parseFloat(inp.dataset.auto);
+  if(isNaN(v)) return;
+  inp.value=Math.min(10,Math.max(0,Math.round(v)));
+  inp.dispatchEvent(new Event('input',{bubbles:true}));
+};
 function updMed(){
-  const inputs=document.querySelectorAll('.ginput');
+  const inputs=document.querySelectorAll('#tbNotas input.ginput');
   const vals=Array.from(inputs).map(i=>parseFloat(i.value)).filter(v=>!isNaN(v));
   document.querySelectorAll('[id^="modcalc-"]').forEach(sp=>{
     const v=parseFloat(sp.textContent);
@@ -4929,7 +5029,9 @@ window.saveNotas=async()=>{
     return;
   }
   const updates={};
-  document.querySelectorAll('.ginput').forEach(inp=>{
+  // Solo los campos editables de nota directa (no los badges de solo lectura,
+  // que también llevan la clase «ginput», ni las notas calculadas por RA o rúbrica)
+  document.querySelectorAll('#tbNotas input.ginput:not([data-rub]):not([data-ranota])').forEach(inp=>{
     const v=parseFloat(inp.value);
     updates['notas/'+aid+'/'+eva+'/'+safeKey(inp.dataset.mat)]=isNaN(v)?'':v;
   });
@@ -4946,8 +5048,12 @@ window.saveNotas=async()=>{
       updates['notasRA/'+aid+'/'+eva+'/'+mk+'/'+inp.dataset.ra]=isNaN(v)?'':v;
     });
     const vals=inps.map(i=>parseFloat(i.value)).filter(v=>!isNaN(v));
-    const med=vals.length?Math.round((vals.reduce((s,n)=>s+n,0)/vals.length)*10)/10:'';
-    updates['notas/'+aid+'/'+eva+'/'+mk]=med;
+    const med=vals.length?round1(mediaDe(vals)):'';
+    // Nota del módulo: la redondeada/escrita a mano si se ha cambiado; si no, la media
+    const notaInp=inputNotaRA(mk);
+    const v=notaInp?parseFloat(notaInp.value):NaN;
+    const manual=!!notaInp && notaInp.dataset.manual==='1' && !isNaN(v);
+    updates['notas/'+aid+'/'+eva+'/'+mk]=manual?round1(v):med;
   });
   // Módulos con tareas + rúbrica: se guardan las puntuaciones y la nota calculada
   document.querySelectorAll('.rub-panel').forEach(p=>{
@@ -4965,6 +5071,8 @@ window.saveNotas=async()=>{
   });
   try {
     await update(ref(db,'/'),updates);
+    notasBorrador=null;
+    renderNotas();
     alert('✓ Notas guardadas');
   } catch(e) {
     console.error('Error guardando notas:', e);
