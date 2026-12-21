@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import{read
 const script=readFileSync('index.html','utf8').match(/<script type="module">([\s\S]*?)<\/script>/)[1];
 const ast=parse(script,{ecmaVersion:'latest',sourceType:'module'});
 function actual(name){const node=ast.body.find(n=>n.type==='FunctionDeclaration'&&n.id.name===name||n.type==='ExpressionStatement'&&n.expression.type==='AssignmentExpression'&&n.expression.left.object?.name==='window'&&n.expression.left.property?.name===name);assert.ok(node,name);return script.slice(node.start,node.end);}
-const FUNCS=['rubEsc','mediaDe','round1','gcClass','calTexto','nClass','puedeCalificar','vistaNotasActual','pintarAvisoNotas','marcarNotasSinGuardar','cambiarVistaNotas','renderNotas','textoNotaRA','inputNotaRA','pintarNotaRA','updModRA','updRANota','resetRANota','finRANota','redondearNota','updMed','saveNotas'];
+const FUNCS=['rubEsc','mediaDe','round1','opcionesRedondeo','gcClass','calTexto','nClass','puedeCalificar','vistaNotasActual','pintarAvisoNotas','marcarNotasSinGuardar','cambiarVistaNotas','renderNotas','textoNotaRA','inputNotaRA','pintarNotaRA','updModRA','updRANota','resetRANota','finRANota','redondearNota','updMed','saveNotas'];
 // user: 'director' | 'profesor'. Plain module "Math" (teacher p1), RA module "Lab" (teacher p1), RA module "Art" (teacher p2).
 function fixture(user='director',{ras=['RA1','RA2'],notas={}}={}){
   const dom=new JSDOM(`<body><span id="notasPendiente"></span><select id="notaAlSel"><option value="a1">A</option><option value="a2">B</option></select><select id="notaEvaSel"><option value="1">1</option><option value="2">2</option></select><div id="notaEvaInfo"></div><table><tbody id="tbNotas" oninput="marcarNotasSinGuardar()"></tbody></table><div id="notaMedia"></div></body>`,{runScripts:'dangerously'});const w=dom.window;
@@ -51,7 +51,10 @@ test('the RA average can be rounded, is saved as the module grade and stays manu
   const nota=()=>f.q('input[data-ranota][data-mk="Lab"]');
   assert.equal(nota().value,'6.5');
   nota().closest('td').querySelector('button[onclick^="redondearNota"]').click();
+  assert.equal(nota().value,'6.5','with ,5 the teacher chooses');
+  nota().closest('td').querySelector('.redondeo-opciones button[data-nota="7"]').click();
   assert.equal(nota().value,'7');assert.equal(nota().dataset.manual,'1');
+  assert.equal(nota().closest('td').querySelector('.redondeo-opciones'),null);
   assert.match(nota().closest('td').querySelector('.ra-formula').textContent,/media de RA: 6\.5/);
   f.type(ras()[0],5); // changing an RA keeps the manual rounding
   assert.equal(nota().value,'7');
@@ -68,9 +71,28 @@ test('a teacher edits only the modules the server lets them grade, so saving and
   assert.equal(f.q('input[data-ranota][data-mk="Art"]'),null,'Art is assigned to another teacher even if listed in materias');
   f.qa('.ra-input').filter(i=>i.dataset.mat==='Lab').forEach((i,n)=>f.type(i,n?8:7));
   f.q('input[data-ranota][data-mk="Lab"]').closest('td').querySelector('button[onclick^="redondearNota"]').click();
+  f.q('input[data-ranota][data-mk="Lab"]').closest('td').querySelector('.redondeo-opciones button[data-nota="8"]').click();
   await f.w.saveNotas();
   const keys=Object.keys(f.w.__saved.at(-1));
   assert.ok(keys.every(k=>!k.includes('/Art')),'never writes another teacher\'s module: '+keys.join(', '));
   assert.equal(f.w.__saved.at(-1)['notas/a1/1/Lab'],8);
+  f.close();
+});
+test('rounding: up to ,4 stays, from ,6 goes up a point, ,5 lets the teacher keep it or raise it',()=>{
+  const f=fixture();
+  const r=v=>JSON.stringify(f.w.opcionesRedondeo(v));
+  assert.equal(r(8.4),'[8]');assert.equal(r(8.1),'[8]');assert.equal(r(8.6),'[9]');assert.equal(r(8.9),'[9]');
+  assert.equal(r(8.5),'[9,8]');assert.equal(r(8.45),'[9,8]','uses the one-decimal grade shown');assert.equal(r(9.96),'[10]');
+  assert.equal(r(8),'[8]');assert.equal(r(10),'[10]');assert.equal(r(0.5),'[1,0]');
+  f.w.renderNotas();
+  const ras=()=>f.qa('.ra-input').filter(i=>i.dataset.mat==='Lab'), nota=()=>f.q('input[data-ranota][data-mk="Lab"]');
+  const redondear=()=>nota().closest('td').querySelector('button[onclick^="redondearNota"]').click();
+  f.type(ras()[0],8);f.type(ras()[1],8.8); // 8.4
+  redondear();assert.equal(nota().value,'8');
+  f.w.resetRANota(nota());f.type(ras()[1],9.2); // 8.6
+  redondear();assert.equal(nota().value,'9');
+  f.w.resetRANota(nota());f.type(ras()[1],9); // 8.5
+  redondear();nota().closest('td').querySelector('.redondeo-opciones button[data-nota="8"]').click();
+  assert.equal(nota().value,'8');assert.equal(nota().dataset.manual,'1');
   f.close();
 });

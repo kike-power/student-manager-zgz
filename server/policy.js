@@ -172,6 +172,13 @@ export function assertWrite(user, root, next, parts) {
   }
   if (node === 'rubricas') {
     const [,section,id,eva,mk] = parts, al=root.alumnos?.[id];
+    // La configuración (método tareas + rúbrica, criterios y pesos) es por módulo:
+    // la puede cambiar quien califica ese módulo en alguno de sus grupos.
+    if (section === 'cfg') {
+      const inGroup = g => (root.asignaciones?.[safeKey(g)]?.asignaturas || root.asignaturas || []).some(m => safeKey(m) === id);
+      if (parts.length < 3 || ![...groupsFor(user, root)].some(g => inGroup(g) && moduleAllowed(user, root, g, id))) fail(403,'Sin permiso para configurar la rúbrica de este módulo.');
+      return;
+    }
     if (!['val','ajuste'].includes(section) || !al || !mk || !moduleAllowed(user,root,al.grupo,mk)) fail(403,'Sin permiso para esta rúbrica.');
     assertEvaluation(root,eva); return;
   }

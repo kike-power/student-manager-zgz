@@ -52,6 +52,16 @@ test('teacher sees only assigned modules and no DNI or family documents',async()
   assert.deepEqual(r.body.value.notas.a1[1],{Math:8});assert.equal(r.body.value.alumnos.a1.dni,undefined);
   assert.deepEqual(Object.keys(r.body.value.tareas.a1),['t1']);assert.equal(r.body.value.alumnos.a2,undefined);
 });
+test('teachers and tutors configure the rubric only for modules they grade',async()=>{
+  const {call,root}=fixture();
+  const cfg={activa:false,pesoTareas:60,criterios:['Participación'],ceroNoEnt:false};
+  await call('post','/api/database','prof').send({path:'/',op:'update',value:{'rubricas/cfg/Math':cfg}}).expect(200);
+  assert.deepEqual(root().app.rubricas.cfg.Math,cfg);
+  await call('post','/api/database','prof').send({path:'/',op:'update',value:{'rubricas/cfg/History':cfg}}).expect(403);
+  await call('post','/api/database','prof').send({path:'rubricas/cfg',op:'set',value:{Math:cfg,History:cfg}}).expect(403);
+  await call('post','/api/database','tutor').send({path:'/',op:'update',value:{'rubricas/cfg/History':cfg}}).expect(200);
+  await call('post','/api/database','tutor').send({path:'/',op:'update',value:{'rubricas/cfg/Art':cfg}}).expect(403);
+});
 test('FCT reads exclude mixed groups and unrelated companies',async()=>{
   const r=await fixture().call('get','/api/database','tutor');
   assert.deepEqual(Object.keys(r.body.value.fctAsignaciones),['f1']);assert.deepEqual(Object.keys(r.body.value.empresas),['e1']);

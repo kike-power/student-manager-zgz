@@ -4702,7 +4702,7 @@ function filaRubrica(aid, eva, mat, mk, rub, n, canEdit, profTxt){
   const celdaNota = canEdit
     ? `<input class="${gcClass(nota)}" type="number" min="0" max="10" step="0.1" value="${nota!==null?nota:''}" data-mat="${rubEsc(mat)}" data-rub="1" data-auto="${auto!==null?auto:''}" data-manual="${manual?'1':''}" oninput="updRubNota(this)" onchange="finRubNota(this)" title="Nota calculada con tareas + rúbrica. Escribe otra para cambiarla a mano.">
        <div class="rub-sub rub-formula" style="margin-top:4px">${textoNota}</div>
-       <button class="btn btn-sm" style="margin-top:4px" onclick="redondearNota(this)" title="Redondea la nota del módulo al número entero más próximo">Redondear</button>
+       <button class="btn btn-sm" style="margin-top:4px" onclick="redondearNota(this)" title="Sin decimales: hasta ,4 se queda; desde ,6 sube un punto; con ,5 eliges subir o dejarla">Redondear</button>
        <button class="btn btn-sm rub-reset" style="margin-top:4px;${manual?'':'display:none'}" onclick="resetRubNota(this)">↺ Usar el cálculo</button>`
     : `<span id="modcalc-${mk}" class="${rubNotaClass(nota)}">${nota!==null?nota.toFixed(1):'—'}</span>
        <div class="rub-sub" style="margin-top:4px">${manual?'✎ Nota ajustada manualmente':textoFormula(tf.media,mr,rub.pesoTareas)}</div>`;
@@ -4910,7 +4910,7 @@ window.renderNotas = function renderNotas(){
       const celdaRA=canEdit
         ? `<input class="${gcClass(notaRA)}" type="number" min="0" max="10" step="0.1" value="${notaRA!==null?notaRA:''}" data-mat="${rubEsc(mat)}" data-mk="${rubEsc(mk)}" data-ranota="1" data-auto="${autoRA!==null?autoRA:''}" data-manual="${manualRA?'1':''}" oninput="updRANota(this)" onchange="finRANota(this)" title="Media de los RA. Puedes redondearla o escribir otra nota.">
            <div class="rub-sub ra-formula" style="margin-top:4px">${textoNotaRA(manualRA,autoRA)}</div>
-           <button class="btn btn-sm" style="margin-top:4px" onclick="redondearNota(this)" title="Redondea la nota del módulo al número entero más próximo">Redondear</button>
+           <button class="btn btn-sm" style="margin-top:4px" onclick="redondearNota(this)" title="Sin decimales: hasta ,4 se queda; desde ,6 sube un punto; con ,5 eliges subir o dejarla">Redondear</button>
            <button class="btn btn-sm ra-reset" style="margin-top:4px;${manualRA?'':'display:none'}" onclick="resetRANota(this)">↺ Usar la media</button>`
         : `<span id="modcalc-${mk}" class="${gcClass(n)}" style="display:inline-block;padding:4px 10px;border-radius:6px;font-weight:600">${n!==''?n:'—'}</span>
            <div style="font-size:10px;color:var(--tx3);margin-top:3px">Media de RA</div>`;
@@ -4992,14 +4992,34 @@ window.resetRANota = (el) => {
   pintarNotaRA(inp); updMed(); marcarNotasSinGuardar();
 };
 window.finRANota = (inp) => { if(inp.value==='') window.resetRANota(inp); };
-// Redondea al entero más próximo la nota del módulo (media de RA o tareas + rúbrica)
+// Redondeo del centro para la nota del módulo (media de RA o tareas + rúbrica):
+// hasta ,4 se queda en el entero; desde ,6 sube un punto; con ,5 justo decide
+// quien califica entre subir o dejarla en el entero, siempre sin decimales.
+function opcionesRedondeo(v){
+  const decimas=Math.round(v*10), ent=Math.floor(decimas/10), d=decimas-ent*10;
+  const lim=n=>Math.min(10,Math.max(0,n));
+  if(d===5) return [lim(ent+1),lim(ent)];
+  return [lim(d>=6?ent+1:ent)];
+}
 window.redondearNota = (btn) => {
-  const inp=btn.closest('td').querySelector('input[data-ranota],input[data-rub]'); if(!inp) return;
+  const td=btn.closest('td'), inp=td.querySelector('input[data-ranota],input[data-rub]'); if(!inp) return;
+  td.querySelector('.redondeo-opciones')?.remove();
   let v=parseFloat(inp.value);
   if(isNaN(v)) v=parseFloat(inp.dataset.auto);
   if(isNaN(v)) return;
-  inp.value=Math.min(10,Math.max(0,Math.round(v)));
-  inp.dispatchEvent(new Event('input',{bubbles:true}));
+  const ops=opcionesRedondeo(v);
+  const aplicar=n=>{ td.querySelector('.redondeo-opciones')?.remove(); inp.value=n; inp.dispatchEvent(new Event('input',{bubbles:true})); };
+  if(ops.length===1){ aplicar(ops[0]); return; }
+  // ,5: se ofrecen las dos opciones junto al botón
+  const box=document.createElement('div');
+  box.className='redondeo-opciones rub-sub'; box.style.marginTop='4px';
+  box.append('Nota con ,5: ');
+  ops.forEach(n=>{
+    const b=document.createElement('button'); b.type='button'; b.className='btn btn-sm'; b.style.marginLeft='4px';
+    b.dataset.nota=n; b.textContent=(n>Math.floor(v)?'Subir a ':'Dejar en ')+n; b.onclick=()=>aplicar(n);
+    box.append(b);
+  });
+  btn.after(box);
 };
 function updMed(){
   const inputs=document.querySelectorAll('#tbNotas input.ginput');
